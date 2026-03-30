@@ -70,14 +70,20 @@ function simulateTranslation(state, payload) {
   }
 
   const steps = [];
+  let stepId = 1;
+  const pushStep = (entry) => {
+    steps.push({ id: stepId, ...entry });
+    stepId += 1;
+  };
   const pageNumber = Math.floor(logicalAddress / pageSize);
   const offset = logicalAddress % pageSize;
   state.now += 1;
 
-  steps.push({
-    step: "Split Address",
+  pushStep({
+    title: "Split Logical Address",
+    description: "Dividing logical address into page number and offset",
     data: { pageNumber, offset },
-    component: "CPU",
+    highlight: "CPU",
     state: cloneState(state.tlb, state.pageTable, state.frames),
   });
 
@@ -87,10 +93,19 @@ function simulateTranslation(state, payload) {
   let pageTableFound = false;
   const tlbEntry = state.tlb.find((entry) => entry.page === pageNumber);
 
-  steps.push({
-    step: "TLB Lookup",
+  pushStep({
+    title: "TLB Lookup",
+    description: "Checking if page exists in TLB",
     result: tlbEntry ? "HIT" : "MISS",
-    component: "TLB",
+    highlight: "TLB",
+    state: cloneState(state.tlb, state.pageTable, state.frames),
+  });
+
+  pushStep({
+    title: "Page Table Lookup",
+    description: "Searching page in page table",
+    result: tlbEntry ? "FOUND (SKIPPED: TLB HIT)" : "NOT FOUND",
+    highlight: "PageTable",
     state: cloneState(state.tlb, state.pageTable, state.frames),
   });
 
@@ -99,14 +114,12 @@ function simulateTranslation(state, payload) {
     frameNumber = tlbEntry.frame;
     state.now += 1;
     tlbEntry.lastUsed = state.now;
+    pageTableFound = true;
   } else {
     pageTableFound = Object.prototype.hasOwnProperty.call(state.pageTable, pageNumber);
-    steps.push({
-      step: "Page Table Lookup",
-      result: pageTableFound ? "FOUND" : "NOT FOUND",
-      component: "PageTable",
-      state: cloneState(state.tlb, state.pageTable, state.frames),
-    });
+    if (pageTableFound) {
+      steps[2].result = "FOUND";
+    }
 
     if (pageTableFound) {
       frameNumber = state.pageTable[pageNumber];
@@ -115,12 +128,6 @@ function simulateTranslation(state, payload) {
     } else {
       pageFault = true;
       state.disk.add(pageNumber);
-      steps.push({
-        step: "Page Fault",
-        triggered: true,
-        component: "Disk",
-        state: cloneState(state.tlb, state.pageTable, state.frames),
-      });
 
       let freeFrame = state.frames.findIndex((slot) => slot === null);
       if (freeFrame !== -1) {
@@ -143,30 +150,34 @@ function simulateTranslation(state, payload) {
       }
 
       state.disk.delete(pageNumber);
-      steps.push({
-        step: "Frame Allocation",
-        frameNumber,
-        component: "RAM",
-        state: cloneState(state.tlb, state.pageTable, state.frames),
-      });
 
       state.now += 1;
       updateTlbLru(state.tlb, pageNumber, frameNumber, state.now);
     }
-
-    steps.push({
-      step: "Update TLB",
-      result: `PAGE ${pageNumber} -> FRAME ${frameNumber}`,
-      component: "TLB",
-      state: cloneState(state.tlb, state.pageTable, state.frames),
-    });
   }
 
+  pushStep({
+    title: "Page Fault",
+    description: "Page not in memory, loading from disk",
+    triggered: pageFault,
+    highlight: "Disk",
+    state: cloneState(state.tlb, state.pageTable, state.frames),
+  });
+
+  pushStep({
+    title: "Frame Allocation",
+    description: "Assigning frame in RAM",
+    frameNumber,
+    highlight: "RAM",
+    state: cloneState(state.tlb, state.pageTable, state.frames),
+  });
+
   const physicalAddress = frameNumber * pageSize + offset;
-  steps.push({
-    step: "Physical Address",
-    value: physicalAddress,
-    component: "RAM",
+  pushStep({
+    title: "Physical Address Calculation",
+    description: "Combining frame and offset",
+    physicalAddress,
+    highlight: "CPU",
     state: cloneState(state.tlb, state.pageTable, state.frames),
   });
 
